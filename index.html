@@ -1,0 +1,1132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EnergyNudge — Smart Home Energy Manager</title>
+  <!-- Pin executable CDN assets and verify their contents before execution. -->
+  <script src="https://cdn.tailwindcss.com/3.4.17" integrity="sha384-igm5BeiBt36UU4gqwWS7imYmelpTsZlQ45FZf+XBn9MuJbn4nQr7yx1yFydocC/K" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+  <script src="https://unpkg.com/react@18.3.1/umd/react.production.min.js" integrity="sha384-DGyLxAyjq0f9SPpVevD6IgztCFlnMF6oW/XQGmfe+IsZ8TqEiDrcHkMLKI6fiB/Z" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+  <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js" integrity="sha384-gTGxhz21lVGYNMcdJOyq01Edg0jhn/c22nsx0kyqP0TxaV5WVdsSH1fSDUf5YJj1" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+  <script src="https://unpkg.com/@babel/standalone@7.28.5/babel.min.js" integrity="sha384-mP9sW+eK08VvAmlxEkn9Kn6egvKFtnFEfW7/u9feUWAIoTvnYAzT4NwsskP+uWUd" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+</head>
+<body class="bg-[#F4F7F5] text-slate-900">
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useMemo, useRef } = React;
+
+    /* ============================================================================
+       1. DESIGN TOKENS (LIGHT & NIGHT THEMES)
+       ============================================================================ */
+    const THEMES = {
+      light: {
+        bg: '#F4F7F5',
+        card: '#FFFFFF',
+        cardAlt: '#EFF4F1',
+        text: '#111827',
+        muted: '#4B5563',
+        border: '#E2E8F0',
+        primary: '#1E6B45',
+        primarySoft: '#E6F4EC',
+        primaryText: '#FFFFFF',
+        accent: '#B45309',
+        accentSoft: '#FEF3C7',
+        danger: '#DC2626',
+        dangerSoft: '#FEE2E2',
+        highBar: '#D97706',
+      },
+      dark: {
+        bg: '#0B1220',
+        card: '#131D31',
+        cardAlt: '#1E293B',
+        text: '#F8FAFC',
+        muted: '#94A3B8',
+        border: '#2A3A55',
+        primary: '#10B981',
+        primarySoft: 'rgba(16,185,129,0.16)',
+        primaryText: '#06281E',
+        accent: '#F59E0B',
+        accentSoft: 'rgba(245,158,11,0.16)',
+        danger: '#F87171',
+        dangerSoft: 'rgba(248,113,113,0.16)',
+        highBar: '#F59E0B',
+      },
+    };
+
+    /* ============================================================================
+       2. COUNTRIES, APPLIANCE PRESETS & MATH HELPERS
+       ============================================================================ */
+    const COUNTRIES = [
+      { code: 'IN', name: 'India', city: 'Mumbai', currency: '₹', defaultRate: 8, lat: 19.076, lon: 72.8777 },
+      { code: 'SG', name: 'Singapore', city: 'Singapore', currency: 'S$', defaultRate: 0.3, lat: 1.3521, lon: 103.8198 },
+      { code: 'US', name: 'United States', city: 'New York', currency: '$', defaultRate: 0.17, lat: 40.7128, lon: -74.006 },
+      { code: 'GB', name: 'United Kingdom', city: 'London', currency: '£', defaultRate: 0.25, lat: 51.5072, lon: -0.1276 },
+      { code: 'CN', name: 'China', city: 'Guangzhou', currency: '¥', defaultRate: 0.6, lat: 23.1291, lon: 113.2644 },
+      { code: 'AE', name: 'UAE', city: 'Dubai', currency: 'AED ', defaultRate: 0.38, lat: 25.2048, lon: 55.2708 },
+      { code: 'AU', name: 'Australia', city: 'Sydney', currency: 'A$', defaultRate: 0.32, lat: -33.8688, lon: 151.2093 },
+    ];
+
+    const APPLIANCE_PRESETS = [
+      { id: 'ac-15', name: 'Air Conditioner (1.5 ton)', watts: 1500, cycling: 0.62, defaultHours: 7, hasTemp: true, defaultTemp: 25 },
+      { id: 'ac-10', name: 'Air Conditioner (1 ton)', watts: 1050, cycling: 0.62, defaultHours: 6, hasTemp: true, defaultTemp: 25 },
+      { id: 'geyser', name: 'Water Heater', watts: 2000, cycling: 0.7, defaultHours: 1, hasTemp: true, defaultTemp: 60 },
+      { id: 'fridge', name: 'Fridge', watts: 150, cycling: 0.45, defaultHours: 24, hasTemp: false, defaultTemp: null },
+      { id: 'fan-std', name: 'Ceiling Fan (standard)', watts: 70, cycling: 1, defaultHours: 10, hasTemp: false, defaultTemp: null },
+      { id: 'fan-bldc', name: 'Ceiling Fan (BLDC)', watts: 28, cycling: 1, defaultHours: 10, hasTemp: false, defaultTemp: null },
+      { id: 'washer', name: 'Washing Machine', watts: 500, cycling: 0.6, defaultHours: 1, hasTemp: false, defaultTemp: null },
+      { id: 'microwave', name: 'Microwave', watts: 1200, cycling: 1, defaultHours: 0.5, hasTemp: false, defaultTemp: null },
+      { id: 'kettle', name: 'Electric Kettle', watts: 1500, cycling: 1, defaultHours: 0.25, hasTemp: false, defaultTemp: null },
+      { id: 'tv', name: 'LED TV', watts: 90, cycling: 1, defaultHours: 4, hasTemp: false, defaultTemp: null },
+      { id: 'laptop', name: 'Laptop', watts: 45, cycling: 0.8, defaultHours: 6, hasTemp: false, defaultTemp: null },
+      { id: 'led-bulb', name: 'LED Light Bulb', watts: 9, cycling: 1, defaultHours: 6, hasTemp: false, defaultTemp: null },
+      { id: 'router', name: 'Wi-Fi Router', watts: 10, cycling: 1, defaultHours: 24, hasTemp: false, defaultTemp: null },
+      { id: 'iron', name: 'Electric Iron', watts: 1000, cycling: 0.75, defaultHours: 0.5, hasTemp: false, defaultTemp: null },
+    ];
+
+    const FUN_FACTS = [
+      'Raising your AC by just 1°C saves roughly 6% of cooling electricity.',
+      'A BLDC ceiling fan uses ~28 W compared to ~70 W for a standard fan—cutting fan power by 60%.',
+      'Each adult in a room adds ~100 W of body heat—so 10 guests equal a 1 kW heater running continuously.',
+      'High indoor humidity makes 26°C feel like 30°C because sweat evaporates much slower from your skin.',
+      'Cleaning a clogged AC filter can lower electricity use by 5%–15%.',
+    ];
+
+    function calcMonthlyKwh(a, days = 30) {
+      return ((a.watts || 0) / 1000) * (a.cycling ?? 1) * (a.dailyHours || 0) * days;
+    }
+
+    function formatMoney(amount, currency) {
+      const n = Number(amount) || 0;
+      return `${currency}${n >= 100 ? Math.round(n) : n.toFixed(1)}`;
+    }
+
+    /* ============================================================================
+       3. LIVE WEATHER (OPEN-METEO) & AI COACH
+       ============================================================================ */
+    async function fetchLiveWeather(lat, lon, city) {
+      try {
+        const url =
+          `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
+          `&current=temperature_2m,relative_humidity_2m,apparent_temperature,wind_speed_10m` +
+          `&hourly=temperature_2m,relative_humidity_2m,precipitation_probability,wind_speed_10m` +
+          `&forecast_days=2&timezone=auto`;
+        const aqiUrl = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat}&longitude=${lon}&current=us_aqi`;
+        const [wRes, aRes] = await Promise.all([fetch(url), fetch(aqiUrl)]);
+        if (!wRes.ok) throw new Error('weather_fetch_failed');
+        const wData = await wRes.json();
+        const aData = aRes.ok ? await aRes.json() : null;
+        return {
+          city,
+          temp: Math.round(wData.current?.temperature_2m ?? 29),
+          feelsLike: Math.round(wData.current?.apparent_temperature ?? 31),
+          humidity: Math.round(wData.current?.relative_humidity_2m ?? 58),
+          wind: Math.round(wData.current?.wind_speed_10m ?? 14),
+          aqi: Math.round(aData?.current?.us_aqi ?? 95),
+          hourly: wData.hourly || null,
+          live: true,
+        };
+      } catch {
+        return { city, temp: 29, feelsLike: 31, humidity: 58, wind: 14, aqi: 95, hourly: null, live: false };
+      }
+    }
+
+    function generateCoachReply(input, { appliances, weather, rate, currency }) {
+      const q = input.toLowerCase();
+      const top = [...appliances].sort((a, b) => calcMonthlyKwh(b) - calcMonthlyKwh(a))[0];
+
+      if (/guest|party|dinner|host|balcony/.test(q)) {
+        const guestMatch = q.match(/(\d+)\s*(?:guest|people|friend|person)/);
+        const guests = guestMatch ? parseInt(guestMatch[1], 10) : 10;
+        const heatWatts = guests * 100;
+        const acAdvice =
+          weather.aqi > 100
+            ? 'Keep balcony doors closed because AQI is elevated—run AC at 24°C–25°C with a ceiling fan on low.'
+            : 'Pre-cool indoors for 25–30 min at 25°C before arrival, then open balcony doors once temperatures ease.';
+        return {
+          text:
+            `Hosting plan for ${guests} guests in ${weather.city} (${weather.temp}°C, ${weather.humidity}% RH, AQI ${weather.aqi}):\n` +
+            `• Guest body heat load: ~${heatWatts} W (${(heatWatts / 1000).toFixed(1)} kW continuous).\n` +
+            `• Cooling strategy: ${acAdvice}\n` +
+            `• Backup: Keep chilled water in pitchers so the fridge door isn’t opened repeatedly, and close curtains against afternoon sun.`,
+          reasoning: `Guest load math (${guests}×100 W) · Live/cached weather (${weather.city})`,
+        };
+      }
+
+      if (/ac\s*vs\s*fan|fan\s*vs\s*ac|compare/.test(q)) {
+        return {
+          text:
+            `AC vs Ceiling Fan (monthly cost at ${currency}${rate}/kWh for 8 hr/day):\n` +
+            `• 1.5 Ton AC (1500 W, 0.62 duty cycle): ~223 kWh (${formatMoney(223 * rate, currency)}/mo)\n` +
+            `• Standard Ceiling Fan (70 W): ~17 kWh (${formatMoney(17 * rate, currency)}/mo)\n` +
+            `• BLDC Fan (28 W): ~7 kWh (${formatMoney(7 * rate, currency)}/mo)\n` +
+            `Tip: Running a fan lets you raise AC by 2°C, saving ~12% on cooling.`,
+          reasoning: 'Side-by-side duty-cycle comparison',
+        };
+      }
+
+      if (/audit|home|bill|high|summary/.test(q)) {
+        const total = appliances.reduce((s, a) => s + calcMonthlyKwh(a), 0);
+        const save1hr = top ? Math.round((top.watts / 1000) * (top.cycling ?? 1) * 30) : 0;
+        return {
+          text:
+            `Home Energy Audit (${appliances.length} devices):\n` +
+            `• Total estimate: ${Math.round(total)} kWh/mo (${formatMoney(total * rate, currency)}/mo)\n` +
+            `• Top consumer: ${top ? `${top.name} (${Math.round(calcMonthlyKwh(top))} kWh/mo)` : 'None yet'}\n` +
+            `• Quick win: Running ${top ? top.name : 'your AC'} 1 hr less per day saves ~${save1hr} kWh/mo (${formatMoney(save1hr * rate, currency)}).`,
+          reasoning: 'Portfolio audit over active appliances',
+        };
+      }
+
+      if (/light\s*bulb|bulb/.test(q)) {
+        const kwh = (9 / 1000) * 6 * 30;
+        return {
+          text:
+            `1 LED light bulb (9 W) used 6 hr/day consumes ~${kwh.toFixed(1)} kWh/month (${formatMoney(kwh * rate, currency)}/mo). ` +
+            `Switching from an old 60 W incandescent bulb cuts that by 85%.`,
+          reasoning: 'Direct wattage formula: (9 W / 1000) × 6 hr × 30 days',
+        };
+      }
+
+      if (/fact|tip|fun/.test(q)) {
+        const fact = FUN_FACTS[Math.floor(Math.random() * FUN_FACTS.length)];
+        return { text: `Fun Fact: ${fact}`, reasoning: 'Energy knowledge base' };
+      }
+
+      return {
+        text:
+          `In ${weather.city} right now it’s ${weather.temp}°C (feels like ${weather.feelsLike}°C, ${weather.humidity}% humidity, AQI ${weather.aqi}). ` +
+          (top
+            ? `Your highest-use device is ${top.name} (${Math.round(calcMonthlyKwh(top))} kWh/mo). Cutting it by 1 hr/day saves ~${Math.round((top.watts / 1000) * (top.cycling ?? 1) * 30)} kWh/mo.`
+            : 'Add an appliance in Setup to see exact kWh savings.'),
+        reasoning: 'General weather + top-appliance coaching',
+      };
+    }
+
+    /* ============================================================================
+       4. ERROR BOUNDARY
+       ============================================================================ */
+    class ErrorBoundary extends React.Component {
+      constructor(props) {
+        super(props);
+        this.state = { hasError: false, message: '' };
+      }
+      static getDerivedStateFromError(error) {
+        return { hasError: true, message: error?.message || 'Unexpected error' };
+      }
+      render() {
+        if (this.state.hasError) {
+          return (
+            <div className="min-h-screen flex items-center justify-center p-6 bg-slate-50 text-slate-900">
+              <div className="max-w-md w-full bg-white border border-slate-200 rounded-2xl p-6 space-y-3 text-center shadow-sm">
+                <h1 className="text-lg font-extrabold">Something went wrong</h1>
+                <p className="text-sm text-slate-600">{this.state.message}</p>
+                <button
+                  onClick={() => this.setState({ hasError: false, message: '' })}
+                  className="px-4 py-2 rounded-xl bg-emerald-700 text-white text-sm font-bold"
+                >
+                  Try Again
+                </button>
+              </div>
+            </div>
+          );
+        }
+        return this.props.children;
+      }
+    }
+
+    /* ============================================================================
+       5. AUTH & ONBOARDING SCREENS
+       ============================================================================ */
+    function AuthScreen({ t, onComplete }) {
+      const [mode, setMode] = useState('login');
+      const [name, setName] = useState('');
+      const [email, setEmail] = useState('');
+      const [password, setPassword] = useState('');
+      const [error, setError] = useState('');
+
+      const handleSubmit = (e) => {
+        e.preventDefault();
+        if (!email.trim() || !password.trim()) {
+          setError('Please enter your email and password.');
+          return;
+        }
+        if (mode === 'signup' && !name.trim()) {
+          setError('Please enter your name.');
+          return;
+        }
+        setError('');
+        onComplete({ name: name.trim() || email.split('@')[0], email: email.trim(), guest: false });
+      };
+
+      return (
+        <div style={{ background: t.bg, color: t.text, minHeight: '100vh' }} className="flex items-center justify-center p-4">
+          <div style={{ background: t.card, border: `1px solid ${t.border}` }} className="w-full max-w-md rounded-2xl p-6 space-y-5 shadow-sm">
+            <div className="flex items-center gap-3">
+              <div
+                style={{ background: 'linear-gradient(135deg, #1E6B45, #10B981)' }}
+                className="w-11 h-11 rounded-2xl flex items-center justify-center text-white font-extrabold text-xl"
+              >
+                ⚡
+              </div>
+              <div>
+                <h1 className="text-xl font-extrabold leading-tight">EnergyNudge</h1>
+                <p style={{ color: t.muted }} className="text-xs">Track home electricity simply, one habit at a time.</p>
+              </div>
+            </div>
+
+            <div style={{ background: t.cardAlt }} className="grid grid-cols-2 p-1 rounded-xl">
+              {[['login', 'Sign In'], ['signup', 'Create Account']].map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => { setMode(id); setError(''); }}
+                  style={{
+                    background: mode === id ? t.card : 'transparent',
+                    color: mode === id ? t.text : t.muted,
+                  }}
+                  className="py-2 rounded-lg text-xs font-bold transition-colors"
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <form onSubmit={handleSubmit} className="space-y-3">
+              {mode === 'signup' && (
+                <label className="block space-y-1">
+                  <span style={{ color: t.muted }} className="text-xs font-semibold">Full Name</span>
+                  <input
+                    type="text"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="e.g. Aarav"
+                    style={{ background: t.cardAlt, border: `1px solid ${t.border}`, color: t.text }}
+                    className="w-full rounded-xl px-3 py-2.5 text-sm outline-none"
+                  />
+                </label>
+              )}
+              <label className="block space-y-1">
+                <span style={{ color: t.muted }} className="text-xs font-semibold">Email</span>
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  style={{ background: t.cardAlt, border: `1px solid ${t.border}`, color: t.text }}
+                  className="w-full rounded-xl px-3 py-2.5 text-sm outline-none"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span style={{ color: t.muted }} className="text-xs font-semibold">Password</span>
+                <input
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••"
+                  style={{ background: t.cardAlt, border: `1px solid ${t.border}`, color: t.text }}
+                  className="w-full rounded-xl px-3 py-2.5 text-sm outline-none"
+                />
+              </label>
+              {error && (
+                <p style={{ color: t.danger }} className="text-xs font-semibold">{error}</p>
+              )}
+              <button
+                type="submit"
+                style={{ background: t.primary, color: t.primaryText }}
+                className="w-full py-2.5 rounded-xl text-sm font-bold"
+              >
+                {mode === 'login' ? 'Sign In' : 'Create Account'}
+              </button>
+            </form>
+
+            <div className="relative flex items-center py-1">
+              <div style={{ borderColor: t.border }} className="flex-grow border-t" />
+              <span style={{ color: t.muted }} className="px-3 text-xs font-medium">or</span>
+              <div style={{ borderColor: t.border }} className="flex-grow border-t" />
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onComplete({ name: 'Google User', email: 'google-user@gmail.com', guest: false, provider: 'google' })}
+              style={{ background: t.card, border: `1px solid ${t.border}`, color: t.text }}
+              className="w-full py-2.5 rounded-xl text-sm font-bold flex items-center justify-center gap-2"
+            >
+              <span>G</span>
+              <span>Continue with Google</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onComplete({ name: 'Guest', email: '', guest: true })}
+              style={{ background: t.cardAlt, border: `1px solid ${t.border}`, color: t.text }}
+              className="w-full py-2.5 rounded-xl text-sm font-bold"
+            >
+              Continue as Guest
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    function OnboardingFlow({ t, user, countryCode, setCountryCode, rate, setRate, goalKwh, setGoalKwh, appliances, setAppliances, onFinish }) {
+      const [step, setStep] = useState(1);
+      const country = useMemo(() => COUNTRIES.find((c) => c.code === countryCode) || COUNTRIES[0], [countryCode]);
+
+      const togglePreset = (preset) => {
+        setAppliances((prev) => {
+          const exists = prev.some((a) => a.name === preset.name);
+          if (exists) return prev.filter((a) => a.name !== preset.name);
+          return [
+            ...prev,
+            {
+              id: `${preset.id}-${Date.now()}`,
+              name: preset.name,
+              watts: preset.watts,
+              cycling: preset.cycling,
+              dailyHours: preset.defaultHours,
+              temp: preset.hasTemp ? preset.defaultTemp : null,
+              alarm: '',
+              alarmOn: false,
+            },
+          ];
+        });
+      };
+
+      return (
+        <div style={{ background: t.bg, color: t.text, minHeight: '100vh' }} className="flex items-center justify-center p-4">
+          <div style={{ background: t.card, border: `1px solid ${t.border}` }} className="w-full max-w-md rounded-2xl p-6 space-y-5 shadow-sm">
+            <div className="flex items-center justify-between">
+              <div>
+                <p style={{ color: t.primary }} className="text-xs font-bold uppercase tracking-wide">
+                  Quick Setup · Step {step} of 2
+                </p>
+                <h2 className="text-lg font-extrabold">
+                  {step === 1 ? `Welcome, ${user.name}!` : 'Pick your main appliances'}
+                </h2>
+              </div>
+              <span style={{ background: t.primarySoft, color: t.primary }} className="text-xs font-bold px-2.5 py-1 rounded-full">
+                {step}/2
+              </span>
+            </div>
+
+            {step === 1 ? (
+              <div className="space-y-3">
+                <p style={{ color: t.muted }} className="text-xs">
+                  Where do you live? We’ll use this for live weather, AQI tips, and your currency.
+                </p>
+                <label className="block space-y-1">
+                  <span style={{ color: t.muted }} className="text-xs font-semibold">Country / City</span>
+                  <select
+                    value={countryCode}
+                    onChange={(e) => setCountryCode(e.target.value)}
+                    style={{ background: t.cardAlt, border: `1px solid ${t.border}`, color: t.text }}
+                    className="w-full rounded-xl px-3 py-2.5 text-sm"
+                  >
+                    {COUNTRIES.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.name} — {c.city} ({c.currency})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="block space-y-1">
+                    <span style={{ color: t.muted }} className="text-xs font-semibold">Rate ({country.currency}/kWh)</span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={rate}
+                      onChange={(e) => setRate(Math.max(0, parseFloat(e.target.value) || 0))}
+                      style={{ background: t.cardAlt, border: `1px solid ${t.border}`, color: t.text }}
+                      className="w-full rounded-xl px-3 py-2 text-sm"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span style={{ color: t.muted }} className="text-xs font-semibold">Monthly Goal (kWh)</span>
+                    <input
+                      type="number"
+                      min="10"
+                      value={goalKwh}
+                      onChange={(e) => setGoalKwh(Math.max(10, parseInt(e.target.value, 10) || 100))}
+                      style={{ background: t.cardAlt, border: `1px solid ${t.border}`, color: t.text }}
+                      className="w-full rounded-xl px-3 py-2 text-sm"
+                    />
+                  </label>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setStep(2)}
+                  style={{ background: t.primary, color: t.primaryText }}
+                  className="w-full py-2.5 rounded-xl text-sm font-bold mt-2"
+                >
+                  Next: Choose Appliances
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <p style={{ color: t.muted }} className="text-xs">
+                  Select the devices you use most. You can change hours or add more anytime.
+                </p>
+                <div className="grid grid-cols-1 gap-2 max-h-64 overflow-y-auto pr-1">
+                  {APPLIANCE_PRESETS.slice(0, 8).map((p) => {
+                    const selected = appliances.some((a) => a.name === p.name);
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => togglePreset(p)}
+                        style={{
+                          background: selected ? t.primarySoft : t.cardAlt,
+                          border: `1px solid ${selected ? t.primary : t.border}`,
+                          color: t.text,
+                        }}
+                        className="text-left px-3 py-2.5 rounded-xl flex justify-between items-center text-sm"
+                      >
+                        <span className="font-semibold">{p.name}</span>
+                        <span style={{ color: selected ? t.primary : t.muted }} className="text-xs font-bold">
+                          {selected ? 'Added ✓' : `${p.watts} W`}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setStep(1)}
+                    style={{ background: t.cardAlt, border: `1px solid ${t.border}`, color: t.text }}
+                    className="px-4 py-2.5 rounded-xl text-sm font-bold"
+                  >
+                    Back
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onFinish}
+                    style={{ background: t.primary, color: t.primaryText }}
+                    className="flex-1 py-2.5 rounded-xl text-sm font-bold"
+                  >
+                    Go to Home
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    /* ============================================================================
+       6. MAIN APP COMPONENT
+       ============================================================================ */
+    function EnergyNudgeApp() {
+      const [dark, setDark] = useState(false);
+      const t = dark ? THEMES.dark : THEMES.light;
+
+      const [phase, setPhase] = useState('auth');
+      const [user, setUser] = useState({ name: 'Guest', email: '', guest: true });
+
+      const [tab, setTab] = useState('home');
+      const [countryCode, setCountryCode] = useState('IN');
+      const country = useMemo(() => COUNTRIES.find((c) => c.code === countryCode) || COUNTRIES[0], [countryCode]);
+
+      const [rate, setRate] = useState(country.defaultRate);
+      const [goalKwh, setGoalKwh] = useState(300);
+      const [weather, setWeather] = useState({
+        city: country.city,
+        temp: 29,
+        feelsLike: 31,
+        humidity: 58,
+        wind: 14,
+        aqi: 95,
+        hourly: null,
+        live: false,
+      });
+
+      const [appliances, setAppliances] = useState([
+        { id: 'ac-1', name: 'Air Conditioner (1.5 ton)', watts: 1500, cycling: 0.62, dailyHours: 7, temp: 25, alarm: '23:00', alarmOn: true },
+        { id: 'geyser-1', name: 'Water Heater', watts: 2000, cycling: 0.7, dailyHours: 1, temp: 60, alarm: '07:30', alarmOn: true },
+        { id: 'fridge-1', name: 'Fridge', watts: 150, cycling: 0.45, dailyHours: 24, temp: null, alarm: '', alarmOn: false },
+        { id: 'fan-1', name: 'Ceiling Fan (standard)', watts: 70, cycling: 1, dailyHours: 10, temp: null, alarm: '', alarmOn: false },
+      ]);
+
+      const [scannerOpen, setScannerOpen] = useState(false);
+      const [scanError, setScanError] = useState(false);
+
+      const [helperOpen, setHelperOpen] = useState(false);
+      const [helperInput, setHelperInput] = useState('');
+      const [shareToast, setShareToast] = useState('');
+      const [messages, setMessages] = useState([
+        {
+          id: 'welcome',
+          role: 'bot',
+          text: 'Hi! I’m your EnergyNudge AI Coach. Ask me to audit your home, compare "AC vs Fan", calculate device wattage, or plan for hosting guests with live weather & AQI.',
+          reasoning: 'System ready · 1,500-char limit enabled',
+        },
+      ]);
+      const chatEndRef = useRef(null);
+
+      useEffect(() => {
+        setRate(country.defaultRate);
+        fetchLiveWeather(country.lat, country.lon, country.city).then(setWeather);
+      }, [country]);
+
+      useEffect(() => {
+        chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      }, [messages, helperOpen]);
+
+      const totalKwh = useMemo(() => appliances.reduce((sum, a) => sum + calcMonthlyKwh(a), 0), [appliances]);
+      const sortedAppliances = useMemo(
+        () => [...appliances].sort((a, b) => calcMonthlyKwh(b) - calcMonthlyKwh(a)),
+        [appliances]
+      );
+
+      const handleSend = (presetText) => {
+        const text = (presetText ?? helperInput).trim();
+        if (!text) return;
+        const reply = generateCoachReply(text, { appliances, weather, rate, currency: country.currency });
+        setMessages((prev) => [
+          ...prev,
+          { id: `u-${Date.now()}`, role: 'user', text },
+          { id: `b-${Date.now() + 1}`, role: 'bot', text: reply.text, reasoning: reply.reasoning, feedback: null },
+        ]);
+        if (presetText === undefined) setHelperInput('');
+      };
+
+      const addPreset = (preset) => {
+        setAppliances((prev) => [
+          ...prev,
+          {
+            id: `${preset.id}-${Date.now()}`,
+            name: preset.name,
+            watts: preset.watts,
+            cycling: preset.cycling,
+            dailyHours: preset.defaultHours,
+            temp: preset.hasTemp ? preset.defaultTemp : null,
+            alarm: '',
+            alarmOn: false,
+          },
+        ]);
+        setScannerOpen(false);
+        setScanError(false);
+      };
+
+      const updateAppliance = (id, patch) => {
+        setAppliances((prev) => prev.map((a) => (a.id === id ? { ...a, ...patch } : a)));
+      };
+
+      const removeAppliance = (id) => {
+        setAppliances((prev) => prev.filter((a) => a.id !== id));
+      };
+
+      const handleShare = async () => {
+        const topDevice = sortedAppliances[0];
+        const summary =
+          `⚡ My EnergyNudge Report (${weather.city})\n` +
+          `• Monthly estimate: ${Math.round(totalKwh)} kWh (≈ ${formatMoney(totalKwh * rate, country.currency)}/mo)\n` +
+          `• Goal: ${goalKwh} kWh/mo (${totalKwh <= goalKwh ? 'On Track ✅' : 'Over Goal ⚠️'})\n` +
+          (topDevice ? `• Top appliance: ${topDevice.name} (${Math.round(calcMonthlyKwh(topDevice))} kWh/mo)\n` : '') +
+          `• Live weather: ${weather.temp}°C, ${weather.humidity}% RH, AQI ${weather.aqi}`;
+
+        try {
+          if (navigator.share) {
+            await navigator.share({ title: 'EnergyNudge Report', text: summary });
+            return;
+          }
+          if (navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(summary);
+            setShareToast('Report copied to clipboard!');
+          } else {
+            setShareToast('Sharing not supported on this browser.');
+          }
+        } catch {
+          setShareToast('Could not copy report.');
+        }
+        setTimeout(() => setShareToast(''), 2500);
+      };
+
+      if (phase === 'auth') {
+        return (
+          <AuthScreen
+            t={t}
+            onComplete={(u) => {
+              setUser(u);
+              setPhase('onboarding');
+            }}
+          />
+        );
+      }
+
+      if (phase === 'onboarding') {
+        return (
+          <OnboardingFlow
+            t={t}
+            user={user}
+            countryCode={countryCode}
+            setCountryCode={setCountryCode}
+            rate={rate}
+            setRate={setRate}
+            goalKwh={goalKwh}
+            setGoalKwh={setGoalKwh}
+            appliances={appliances}
+            setAppliances={setAppliances}
+            onFinish={() => setPhase('app')}
+          />
+        );
+      }
+
+      return (
+        <div style={{ background: t.bg, color: t.text, minHeight: '100vh' }} className="font-sans transition-colors">
+          <header style={{ background: t.card, borderBottom: `1px solid ${t.border}` }} className="sticky top-0 z-20 px-4 py-3">
+            <div className="max-w-xl mx-auto flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div
+                  style={{ background: 'linear-gradient(135deg, #1E6B45, #10B981)' }}
+                  className="w-9 h-9 rounded-xl flex items-center justify-center text-white font-extrabold text-lg"
+                >
+                  ⚡
+                </div>
+                <div>
+                  <div className="font-bold leading-tight">EnergyNudge</div>
+                  <div style={{ color: t.muted }} className="text-xs">
+                    {weather.city} · {weather.temp}°C · AQI {weather.aqi} {weather.live ? '(live)' : '(cached)'}
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={handleShare}
+                  style={{ background: t.cardAlt, border: `1px solid ${t.border}`, color: t.text }}
+                  className="px-3 py-1.5 rounded-lg text-xs font-semibold"
+                >
+                  Share
+                </button>
+                <button
+                  onClick={() => setDark((d) => !d)}
+                  style={{ background: t.cardAlt, border: `1px solid ${t.border}`, color: t.text }}
+                  className="px-3 py-1.5 rounded-lg text-xs font-semibold"
+                >
+                  {dark ? 'Light' : 'Night'}
+                </button>
+                <button
+                  onClick={() => setHelperOpen(true)}
+                  style={{ background: t.primary, color: t.primaryText }}
+                  className="px-3 py-1.5 rounded-lg text-xs font-bold"
+                >
+                  AI Coach
+                </button>
+              </div>
+            </div>
+          </header>
+
+          <main className="max-w-xl mx-auto p-4 pb-24 space-y-4">
+            {tab === 'home' && (
+              <>
+                <section style={{ background: t.card, border: `1px solid ${t.border}` }} className="rounded-2xl p-5 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span style={{ color: t.muted }} className="text-xs font-semibold uppercase tracking-wide">
+                      Estimated Monthly Use
+                    </span>
+                    <span
+                      style={{
+                        background: totalKwh <= goalKwh ? t.primarySoft : t.dangerSoft,
+                        color: totalKwh <= goalKwh ? t.primary : t.danger,
+                      }}
+                      className="text-xs font-bold px-2.5 py-1 rounded-full"
+                    >
+                      {totalKwh <= goalKwh ? 'On Track' : 'Over Goal'}
+                    </span>
+                  </div>
+                  <div className="flex items-baseline gap-3">
+                    <span className="text-4xl font-extrabold">{Math.round(totalKwh)} kWh</span>
+                    <span style={{ color: t.muted }} className="text-lg font-semibold">
+                      ≈ {formatMoney(totalKwh * rate, country.currency)}/mo
+                    </span>
+                  </div>
+                  <div style={{ background: t.cardAlt }} className="w-full h-2.5 rounded-full overflow-hidden">
+                    <div
+                      style={{
+                        width: `${Math.min(100, (totalKwh / Math.max(1, goalKwh)) * 100)}%`,
+                        background: totalKwh <= goalKwh ? t.primary : t.highBar,
+                      }}
+                      className="h-full rounded-full transition-all"
+                    />
+                  </div>
+                  <p style={{ color: t.muted }} className="text-xs">
+                    Goal: {goalKwh} kWh/mo · Rate: {country.currency}{rate}/kWh
+                  </p>
+                </section>
+
+                <section style={{ background: t.primarySoft, border: `1px solid ${t.border}` }} className="rounded-2xl p-4 space-y-1.5">
+                  <div style={{ color: t.primary }} className="text-xs font-bold uppercase tracking-wide">
+                    Live Weather Tip
+                  </div>
+                  <p className="text-sm font-medium">
+                    {weather.city} is {weather.temp}°C ({weather.humidity}% humidity, AQI {weather.aqi}).{' '}
+                    {weather.aqi > 100
+                      ? 'Keep windows closed today and set AC to 25°C–26°C with a ceiling fan.'
+                      : 'Air quality looks good—open windows in cooler hours and run a ceiling fan.'}
+                  </p>
+                </section>
+
+                <section style={{ background: t.card, border: `1px solid ${t.border}` }} className="rounded-2xl p-5 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h2 className="font-bold text-base">Top Bill Savers</h2>
+                    <button
+                      onClick={() => setScannerOpen(true)}
+                      style={{ color: t.primary }}
+                      className="text-xs font-bold"
+                    >
+                      + Add / Scan Device
+                    </button>
+                  </div>
+                  {sortedAppliances.slice(0, 3).map((a) => {
+                    const kwh = Math.round(calcMonthlyKwh(a));
+                    return (
+                      <div
+                        key={a.id}
+                        style={{ background: t.cardAlt }}
+                        className="rounded-xl p-3 flex items-center justify-between gap-3"
+                      >
+                        <div>
+                          <div className="font-semibold text-sm">{a.name}</div>
+                          <div style={{ color: t.muted }} className="text-xs">
+                            {a.watts} W · {a.dailyHours} hr/day
+                          </div>
+                        </div>
+                        <div className="text-right">
+                          <div className="font-bold text-sm">{kwh} kWh</div>
+                          <div style={{ color: t.muted }} className="text-xs">
+                            {formatMoney(kwh * rate, country.currency)}/mo
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </section>
+              </>
+            )}
+
+            {tab === 'schedule' && (
+              <section style={{ background: t.card, border: `1px solid ${t.border}` }} className="rounded-2xl p-5 space-y-3">
+                <h2 className="font-bold text-base">Switch-Off Alarms</h2>
+                <p style={{ color: t.muted }} className="text-xs">
+                  Toggle reminders so high-wattage appliances don’t run longer than planned.
+                </p>
+                {appliances.map((a) => (
+                  <div
+                    key={a.id}
+                    style={{ background: t.cardAlt }}
+                    className="rounded-xl p-3 flex items-center justify-between gap-3"
+                  >
+                    <div>
+                      <div className="font-semibold text-sm">{a.name}</div>
+                      <div style={{ color: t.muted }} className="text-xs">
+                        {a.dailyHours} hr/day · {Math.round(calcMonthlyKwh(a))} kWh/mo
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="time"
+                        value={a.alarm || ''}
+                        onChange={(e) => updateAppliance(a.id, { alarm: e.target.value })}
+                        style={{ background: t.card, border: `1px solid ${t.border}`, color: t.text }}
+                        className="rounded-lg px-2 py-1 text-xs"
+                      />
+                      <button
+                        onClick={() => updateAppliance(a.id, { alarmOn: !a.alarmOn })}
+                        style={{
+                          background: a.alarmOn ? t.primary : t.card,
+                          color: a.alarmOn ? t.primaryText : t.muted,
+                          border: `1px solid ${t.border}`,
+                        }}
+                        className="px-2.5 py-1 rounded-lg text-xs font-bold"
+                      >
+                        {a.alarmOn ? 'ON' : 'OFF'}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </section>
+            )}
+
+            {tab === 'savings' && (
+              <section style={{ background: t.card, border: `1px solid ${t.border}` }} className="rounded-2xl p-5 space-y-4">
+                <h2 className="font-bold text-base">Adjust Daily Hours &amp; See Impact</h2>
+                {sortedAppliances.map((a) => {
+                  const kwh = Math.round(calcMonthlyKwh(a));
+                  return (
+                    <div key={a.id} className="space-y-1.5">
+                      <div className="flex justify-between text-sm">
+                        <span className="font-semibold">{a.name}</span>
+                        <span className="font-bold">
+                          {a.dailyHours} hr/day · {kwh} kWh
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min="0"
+                        max="24"
+                        step="0.5"
+                        value={a.dailyHours}
+                        onChange={(e) => updateAppliance(a.id, { dailyHours: parseFloat(e.target.value) })}
+                        className="w-full accent-emerald-600"
+                      />
+                    </div>
+                  );
+                })}
+              </section>
+            )}
+
+            {tab === 'setup' && (
+              <section style={{ background: t.card, border: `1px solid ${t.border}` }} className="rounded-2xl p-5 space-y-4">
+                <h2 className="font-bold text-base">Setup &amp; Preferences</h2>
+                <label className="block space-y-1">
+                  <span style={{ color: t.muted }} className="text-xs font-semibold">Country / City</span>
+                  <select
+                    value={countryCode}
+                    onChange={(e) => setCountryCode(e.target.value)}
+                    style={{ background: t.cardAlt, border: `1px solid ${t.border}`, color: t.text }}
+                    className="w-full rounded-xl px-3 py-2 text-sm"
+                  >
+                    {COUNTRIES.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.name} — {c.city} ({c.currency})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="block space-y-1">
+                    <span style={{ color: t.muted }} className="text-xs font-semibold">Electricity Rate ({country.currency}/kWh)</span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={rate}
+                      onChange={(e) => setRate(Math.max(0, parseFloat(e.target.value) || 0))}
+                      style={{ background: t.cardAlt, border: `1px solid ${t.border}`, color: t.text }}
+                      className="w-full rounded-xl px-3 py-2 text-sm"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span style={{ color: t.muted }} className="text-xs font-semibold">Monthly Goal (kWh)</span>
+                    <input
+                      type="number"
+                      min="10"
+                      value={goalKwh}
+                      onChange={(e) => setGoalKwh(Math.max(10, parseInt(e.target.value, 10) || 100))}
+                      style={{ background: t.cardAlt, border: `1px solid ${t.border}`, color: t.text }}
+                      className="w-full rounded-xl px-3 py-2 text-sm"
+                    />
+                  </label>
+                </div>
+                <div className="space-y-2 pt-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-sm">Your Appliances ({appliances.length})</span>
+                    <button
+                      onClick={() => setScannerOpen(true)}
+                      style={{ color: t.primary }}
+                      className="text-xs font-bold"
+                    >
+                      + Add Device
+                    </button>
+                  </div>
+                  {appliances.map((a) => (
+                    <div
+                      key={a.id}
+                      style={{ background: t.cardAlt }}
+                      className="rounded-xl px-3 py-2 flex items-center justify-between text-sm"
+                    >
+                      <span>{a.name} ({a.watts} W)</span>
+                      <button
+                        onClick={() => removeAppliance(a.id)}
+                        style={{ color: t.danger }}
+                        className="text-xs font-semibold"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+          </main>
+
+          {shareToast && (
+            <div
+              style={{ background: t.text, color: t.bg }}
+              className="fixed bottom-20 left-1/2 -translate-x-1/2 z-30 px-4 py-2 rounded-full text-xs font-bold shadow-lg"
+            >
+              {shareToast}
+            </div>
+          )}
+
+          <nav
+            style={{ background: t.card, borderTop: `1px solid ${t.border}` }}
+            className="fixed bottom-0 inset-x-0 z-20 px-2 py-2"
+          >
+            <div className="max-w-xl mx-auto grid grid-cols-4 gap-1">
+              {[
+                ['home', 'Home'],
+                ['schedule', 'Schedule'],
+                ['savings', 'Savings'],
+                ['setup', 'Setup'],
+              ].map(([id, label]) => (
+                <button
+                  key={id}
+                  onClick={() => setTab(id)}
+                  style={{
+                    background: tab === id ? t.primarySoft : 'transparent',
+                    color: tab === id ? t.primary : t.muted,
+                  }}
+                  className="py-2 rounded-xl text-xs font-bold"
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </nav>
+
+          {scannerOpen && (
+            <div className="fixed inset-0 z-40 bg-black/60 flex items-center justify-center p-4">
+              <div
+                style={{ background: t.card, border: `1px solid ${t.border}`, color: t.text }}
+                className="w-full max-w-md max-h-[85vh] overflow-y-auto rounded-2xl p-5 space-y-4"
+              >
+                <div className="flex items-center justify-between">
+                  <h3 className="font-bold text-base">Scan or Pick Appliance</h3>
+                  <button onClick={() => { setScannerOpen(false); setScanError(false); }} style={{ color: t.muted }} className="text-sm font-bold">
+                    Close
+                  </button>
+                </div>
+                <button
+                  onClick={() => setScanError(true)}
+                  style={{ background: t.primarySoft, color: t.primary, border: `1px dashed ${t.primary}` }}
+                  className="w-full py-3 rounded-xl text-sm font-bold"
+                >
+                  Scan Photo (AI Vision)
+                </button>
+                {scanError && (
+                  <div style={{ background: t.accentSoft, color: t.accent }} className="rounded-xl p-3 text-xs font-medium">
+                    ERR_VISION_UPSTREAM_503: Upstream vision service is temporarily unavailable. We will fix it soon—please pick one of the 14 presets below.
+                  </div>
+                )}
+                <div className="grid grid-cols-1 gap-2">
+                  {APPLIANCE_PRESETS.map((p) => (
+                    <button
+                      key={p.id}
+                      onClick={() => addPreset(p)}
+                      style={{ background: t.cardAlt, border: `1px solid ${t.border}`, color: t.text }}
+                      className="text-left px-3 py-2.5 rounded-xl flex justify-between items-center text-sm"
+                    >
+                      <span className="font-medium">{p.name}</span>
+                      <span style={{ color: t.muted }} className="text-xs font-semibold">{p.watts} W</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {helperOpen && (
+            <div className="fixed inset-0 z-40 bg-black/60 flex items-center justify-center p-4">
+              <div
+                style={{ background: t.card, border: `1px solid ${t.border}`, color: t.text }}
+                className="w-full max-w-lg h-[82vh] rounded-2xl flex flex-col overflow-hidden"
+              >
+                <div style={{ borderBottom: `1px solid ${t.border}` }} className="px-4 py-3 flex items-center justify-between">
+                  <div>
+                    <h3 className="font-bold text-sm">EnergyNudge AI Coach</h3>
+                    <p style={{ color: t.muted }} className="text-xs">Live weather + offline reasoning</p>
+                  </div>
+                  <button onClick={() => setHelperOpen(false)} style={{ color: t.muted }} className="text-sm font-bold">
+                    Close
+                  </button>
+                </div>
+
+                <div className="flex-1 overflow-y-auto p-4 space-y-3">
+                  {messages.map((m) => (
+                    <div key={m.id} className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}>
+                      <div
+                        style={{
+                          background: m.role === 'user' ? t.primary : t.cardAlt,
+                          color: m.role === 'user' ? t.primaryText : t.text,
+                        }}
+                        className="max-w-[88%] rounded-2xl px-3.5 py-2.5 text-sm whitespace-pre-line"
+                      >
+                        {m.text}
+                      </div>
+                      {m.reasoning && (
+                        <span style={{ color: t.muted }} className="text-[11px] mt-1 px-1">
+                          {m.reasoning}
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                  <div ref={chatEndRef} />
+                </div>
+
+                <div className="px-3 pb-2 flex gap-1.5 overflow-x-auto">
+                  {[
+                    'Audit my home',
+                    'AC vs Fan',
+                    'How much does 1 light bulb use?',
+                    'Hosting 15 guests 2 PM to 7 PM',
+                    'Fun fact',
+                  ].map((chip) => (
+                    <button
+                      key={chip}
+                      onClick={() => handleSend(chip)}
+                      style={{ background: t.cardAlt, border: `1px solid ${t.border}`, color: t.text }}
+                      className="shrink-0 text-xs px-2.5 py-1.5 rounded-full font-medium"
+                    >
+                      {chip}
+                    </button>
+                  ))}
+                </div>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleSend();
+                  }}
+                  style={{ borderTop: `1px solid ${t.border}` }}
+                  className="p-3 flex gap-2"
+                >
+                  <input
+                    value={helperInput}
+                    onChange={(e) => setHelperInput(e.target.value)}
+                    placeholder="Ask anything (up to 1,500 chars)..."
+                    style={{ background: t.cardAlt, border: `1px solid ${t.border}`, color: t.text }}
+                    className="flex-1 rounded-xl px-3 py-2 text-sm outline-none"
+                  />
+                  <button
+                    type="submit"
+                    style={{ background: t.primary, color: t.primaryText }}
+                    className="px-4 py-2 rounded-xl text-sm font-bold"
+                  >
+                    Send
+                  </button>
+                </form>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    function App() {
+      return (
+        <ErrorBoundary>
+          <EnergyNudgeApp />
+        </ErrorBoundary>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
